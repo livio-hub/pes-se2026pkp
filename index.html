@@ -120,6 +120,18 @@
               <i class="ph ph-buildings text-base"></i>
               <span>Petugas Usaha Besar (38 UB)</span>
             </button>
+            <button onclick="switchTab('peta')" id="tab-nav-peta" class="main-tab py-2 px-1 border-b-2 border-transparent text-slate-400 hover:text-white flex items-center space-x-1.5">
+              <i class="ph ph-map-trifold text-base"></i>
+              <span>Penerimaan Peta</span>
+            </button>
+            <button onclick="switchTab('st-ppl')" id="tab-nav-st-ppl" class="main-tab py-2 px-1 border-b-2 border-transparent text-slate-400 hover:text-white flex items-center space-x-1.5">
+              <i class="ph ph-file-text text-base"></i>
+              <span>Surat Tugas PPL</span>
+            </button>
+            <button onclick="switchTab('st-pml')" id="tab-nav-st-pml" class="main-tab py-2 px-1 border-b-2 border-transparent text-slate-400 hover:text-white flex items-center space-x-1.5">
+              <i class="ph ph-identification-card text-base"></i>
+              <span>Surat Tugas PML</span>
+            </button>
             <button onclick="switchTab('kb')" id="tab-nav-kb" class="main-tab py-2 px-1 border-b-2 border-transparent text-slate-400 hover:text-white flex items-center space-x-1.5">
               <i class="ph ph-books text-base"></i>
               <span>Knowledge Base & SOP</span>
@@ -401,7 +413,28 @@
     </section>
 
     <!-- ============================================== -->
-    <!-- TAB 4: KNOWLEDGE BASE & SOP PENDATAAN -->
+    <!-- TAB 4: PENERIMAAN PETA (LIVE GOOGLE SHEET) -->
+    <!-- ============================================== -->
+    <section id="tab-peta" class="tab-pane hidden space-y-6">
+      <div id="sheet-panel-peta"></div>
+    </section>
+
+    <!-- ============================================== -->
+    <!-- TAB 5: SURAT TUGAS PPL (LIVE GOOGLE SHEET) -->
+    <!-- ============================================== -->
+    <section id="tab-st-ppl" class="tab-pane hidden space-y-6">
+      <div id="sheet-panel-st-ppl"></div>
+    </section>
+
+    <!-- ============================================== -->
+    <!-- TAB 6: SURAT TUGAS PML (LIVE GOOGLE SHEET) -->
+    <!-- ============================================== -->
+    <section id="tab-st-pml" class="tab-pane hidden space-y-6">
+      <div id="sheet-panel-st-pml"></div>
+    </section>
+
+    <!-- ============================================== -->
+    <!-- TAB 7: KNOWLEDGE BASE & SOP PENDATAAN -->
     <!-- ============================================== -->
     <section id="tab-kb" class="tab-pane hidden space-y-6">
       <div class="bg-gradient-to-r from-slate-900 via-indigo-900 to-blue-900 rounded-2xl p-6 text-white shadow-lg relative overflow-hidden">
@@ -448,7 +481,6 @@
   </main>
 
   <!-- ============================================== -->
-    <!-- ============================================== -->
   <!-- MODAL: KONFIGURASI DATABASE GOOGLE SHEETS -->
   <!-- ============================================== -->
   <div id="modal-cloud-config" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
@@ -516,8 +548,8 @@
       <form onsubmit="handleAdminLogin(event)" class="space-y-3.5 text-xs sm:text-sm">
         <div>
           <label class="block font-semibold text-slate-700 mb-1">Kata Sandi Admin</label>
-          <input type="password" id="admin-password-input" required  class="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-indigo-500">
-                  </div>
+          <input type="password" id="admin-password-input" required class="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-indigo-500">
+        </div>
 
         <div class="pt-3 border-t border-slate-100 flex items-center justify-end space-x-2">
           <button type="button" onclick="closeModalAdminLogin()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg">Batal</button>
@@ -577,9 +609,522 @@
     // ==========================================
     // CLOUD DATABASE INTEGRATION (GOOGLE SHEETS)
     // ==========================================
-    // Tautan Google Apps Script bawaan (otomatis aktif permanen di semua HP/browser)
     const DEFAULT_CLOUD_GAS_URL = "https://script.google.com/macros/s/AKfycbylElljhDi7QO9qMR4plWyRly5H1rVff1LUnz7mC-6RrvUrh4rOkAR-kCfuLGO27WF2/exec"; 
     let cloudGasUrl = (function(){ try { return localStorage.getItem("PES_CLOUD_GAS_URL") || DEFAULT_CLOUD_GAS_URL; } catch(e) { return DEFAULT_CLOUD_GAS_URL; } })();
+
+    // ==========================================
+    // SINKRONISASI LANGSUNG GOOGLE SHEET (PETA, ST PPL, ST PML)
+    // ==========================================
+    const ADMIN_SHEET_ID = "1wEPUbv_Pe64Tp4cHrIHxh-blEIw_gU73";
+    const ADMIN_SHEET_GID = "1050728358";
+    const ADMIN_SHEET_EDIT_URL = `https://docs.google.com/spreadsheets/d/${ADMIN_SHEET_ID}/edit?gid=${ADMIN_SHEET_GID}#gid=${ADMIN_SHEET_GID}`;
+
+    const adminSheetState = {
+      headers: [],
+      rows: [],
+      loading: false,
+      error: null,
+      lastSyncedAt: null,
+      filters: {
+        'peta':    { q: '', filterVal: 'ALL', showAllCols: false },
+        'st-ppl':  { q: '', filterVal: 'ALL', showAllCols: false },
+        'st-pml':  { q: '', filterVal: 'ALL', showAllCols: false }
+      }
+    };
+
+    const ADMIN_MENU_CONFIG = {
+      'peta': {
+        containerId: 'sheet-panel-peta',
+        badge: 'PES SE2026 - LOGISTIK PETA',
+        badgeClass: 'bg-emerald-100 text-emerald-800',
+        title: 'Monitoring Penerimaan Peta Wilayah',
+        subtitle: 'Data tersinkron langsung dari Google Sheet (gid=1050728358). Pantau status penerimaan peta per petugas/wilayah.',
+        keywordGroups: ['peta', 'map', 'terima', 'penerimaan', 'distribusi', 'tgl', 'tanggal', 'status', 'sls', 'kelurahan', 'kecamatan', 'nama', 'petugas', 'pml', 'ppl', 'ket', 'catatan'],
+        roleFilter: null
+      },
+      'st-ppl': {
+        containerId: 'sheet-panel-st-ppl',
+        badge: 'PES SE2026 - ADMINISTRASI PPL',
+        badgeClass: 'bg-indigo-100 text-indigo-800',
+        title: 'Daftar Surat Tugas PPL (Petugas Pencacah Lapangan)',
+        subtitle: 'Data tersinkron langsung dari Google Sheet (gid=1050728358). Cek nomor, status, dan tautan unduh Surat Tugas PPL.',
+        keywordGroups: ['st', 'surat', 'tugas', 'ppl', 'pcl', 'pencacah', 'nomor', 'no', 'tgl', 'tanggal', 'link', 'url', 'file', 'drive', 'pdf', 'status', 'nama', 'wilayah', 'sls', 'kecamatan', 'kelurahan'],
+        roleFilter: 'PPL'
+      },
+      'st-pml': {
+        containerId: 'sheet-panel-st-pml',
+        badge: 'PES SE2026 - ADMINISTRASI PML',
+        badgeClass: 'bg-amber-100 text-amber-800',
+        title: 'Daftar Surat Tugas PML (Petugas Pemeriksa Lapangan)',
+        subtitle: 'Data tersinkron langsung dari Google Sheet (gid=1050728358). Cek nomor, status, dan tautan unduh Surat Tugas PML.',
+        keywordGroups: ['st', 'surat', 'tugas', 'pml', 'pengawas', 'koord', 'nomor', 'no', 'tgl', 'tanggal', 'link', 'url', 'file', 'drive', 'pdf', 'status', 'nama', 'wilayah', 'sls', 'kecamatan', 'kelurahan'],
+        roleFilter: 'PML'
+      }
+    };
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function parseGvizResponse(text) {
+      const start = text.indexOf("{");
+      const end = text.lastIndexOf("}");
+      if (start === -1 || end === -1 || end <= start) {
+        throw new Error("Respons Google Sheet tidak valid.");
+      }
+      const json = JSON.parse(text.slice(start, end + 1));
+      if (json.status === "error") {
+        const msg = (json.errors && json.errors[0] && json.errors[0].detailed_message) || "Gagal membaca Google Sheet.";
+        throw new Error(msg);
+      }
+      const table = json.table || {};
+      const cols = table.cols || [];
+      const rawRows = table.rows || [];
+
+      const formatCell = (cell) => {
+        if (!cell) return "";
+        if (cell.f !== undefined && cell.f !== null && String(cell.f).trim() !== "") return String(cell.f).trim();
+        if (cell.v === undefined || cell.v === null) return "";
+        const val = cell.v;
+        if (typeof val === "string" && val.startsWith("Date(")) {
+          const m = val.match(/^Date\((\d+),(\d+),(\d+)/);
+          if (m) {
+            const d = new Date(Number(m[1]), Number(m[2]), Number(m[3]));
+            return d.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
+          }
+        }
+        return String(val).trim();
+      };
+
+      let headers = cols.map((c, i) => (c.label || "").trim());
+      let dataRows = rawRows.map(r => (r.c || []).map(formatCell));
+
+      // Jika Google Sheet belum mendeteksi baris header (label kosong semua), gunakan baris pertama non-kosong
+      if (headers.every(h => !h) && dataRows.length > 0) {
+        const firstNonEmptyIdx = dataRows.findIndex(row => row.some(cell => cell !== ""));
+        if (firstNonEmptyIdx !== -1) {
+          headers = dataRows[firstNonEmptyIdx].map((h, i) => h || `Kolom ${i + 1}`);
+          dataRows = dataRows.slice(firstNonEmptyIdx + 1);
+        }
+      } else {
+        headers = headers.map((h, i) => h || (cols[i] && cols[i].id) || `Kolom ${i + 1}`);
+      }
+
+      // Buang baris yang benar-benar kosong
+      dataRows = dataRows.filter(row => row.some(cell => cell !== ""));
+
+      // Normalisasi panjang baris agar sama dengan jumlah header
+      const rows = dataRows.map(row => {
+        const obj = {};
+        headers.forEach((h, idx) => {
+          obj[h] = row[idx] !== undefined ? row[idx] : "";
+        });
+        return { raw: headers.map((_, idx) => row[idx] !== undefined ? row[idx] : ""), byHeader: obj };
+      });
+
+      return { headers, rows };
+    }
+
+    function fetchSheetViaJsonp() {
+      return new Promise((resolve, reject) => {
+        const cbName = "__pesGvizCb_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+        const script = document.createElement("script");
+        const timeout = setTimeout(() => {
+          cleanup();
+          reject(new Error("Timeout saat mengambil data Google Sheet. Pastikan akses sheet sudah diatur ke 'Siapa saja yang memiliki link dapat melihat'."));
+        }, 12000);
+
+        function cleanup() {
+          clearTimeout(timeout);
+          try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+          if (script.parentNode) script.parentNode.removeChild(script);
+        }
+
+        window[cbName] = function(json) {
+          cleanup();
+          try {
+            const parsed = parseGvizResponse(JSON.stringify(json));
+            resolve(parsed);
+          } catch (err) {
+            reject(err);
+          }
+        };
+
+        script.onerror = function() {
+          cleanup();
+          reject(new Error("Gagal memuat Google Sheet (akses ditolak atau offline). Pastikan sheet dibagikan publik ('Anyone with the link can view')."));
+        };
+
+        script.src = `https://docs.google.com/spreadsheets/d/${ADMIN_SHEET_ID}/gviz/tq?gid=${ADMIN_SHEET_GID}&tqx=responseHandler:${cbName}&_=${Date.now()}`;
+        document.head.appendChild(script);
+      });
+    }
+
+    async function syncAdministrativeSheet(force = false) {
+      if (adminSheetState.loading) return;
+      if (!force && adminSheetState.rows.length > 0) return;
+
+      adminSheetState.loading = true;
+      adminSheetState.error = null;
+      renderAllAdminSheetPanels();
+
+      const gvizUrl = `https://docs.google.com/spreadsheets/d/${ADMIN_SHEET_ID}/gviz/tq?tqx=out:json&gid=${ADMIN_SHEET_GID}&_=${Date.now()}`;
+      try {
+        let parsed;
+        try {
+          const res = await fetch(gvizUrl, { cache: "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const text = await res.text();
+          parsed = parseGvizResponse(text);
+        } catch (fetchErr) {
+          // Fallback JSONP (berguna saat dibuka langsung dari file:// atau CORS ketat)
+          parsed = await fetchSheetViaJsonp();
+        }
+        adminSheetState.headers = parsed.headers;
+        adminSheetState.rows = parsed.rows;
+        adminSheetState.lastSyncedAt = new Date();
+      } catch (err) {
+        adminSheetState.error = err.message || "Gagal menyinkronkan data dari Google Sheet.";
+      } finally {
+        adminSheetState.loading = false;
+        renderAllAdminSheetPanels();
+      }
+    }
+
+    function detectRoleColumnIndex(headers) {
+      return headers.findIndex(h => {
+        const l = h.toLowerCase();
+        return l.includes("jabatan") || l.includes("peran") || l.includes("role") || l.includes("posisi") || l.includes("tugas sebagai") || l === "tipe" || l === "kategori";
+      });
+    }
+
+    function detectRelevantColumns(headers, menuKey) {
+      const cfg = ADMIN_MENU_CONFIG[menuKey];
+      const state = adminSheetState.filters[menuKey];
+      if (state.showAllCols) return headers.map((_, i) => i);
+
+      const indices = [];
+      headers.forEach((h, idx) => {
+        const l = h.toLowerCase();
+        // Kecualikan kolom milik peran lain secara spesifik jika ada
+        if (menuKey === 'st-ppl' && (l.includes('pml') && !l.includes('ppl'))) return;
+        if (menuKey === 'st-pml' && (l.includes('ppl') && !l.includes('pml'))) return;
+        if (menuKey === 'peta' && (l.includes('surat tugas') || l.startsWith('st ')) && !l.includes('peta')) return;
+
+        const match = cfg.keywordGroups.some(kw => l.includes(kw));
+        if (match) indices.push(idx);
+      });
+
+      // Jika terlalu sedikit kolom yang cocok (< 2), tampilkan semua kolom agar informatif
+      if (indices.length < 2) return headers.map((_, i) => i);
+      return indices;
+    }
+
+    function getMenuRows(menuKey) {
+      const headers = adminSheetState.headers;
+      const roleIdx = detectRoleColumnIndex(headers);
+      const roleTarget = ADMIN_MENU_CONFIG[menuKey].roleFilter;
+
+      let rows = adminSheetState.rows;
+      if (roleTarget && roleIdx !== -1) {
+        const filteredByRole = rows.filter(r => {
+          const val = (r.raw[roleIdx] || "").toUpperCase();
+          if (roleTarget === "PPL") return val.includes("PPL") || val.includes("PCL") || val.includes("PENCACAH");
+          if (roleTarget === "PML") return val.includes("PML") || val.includes("PENGAWAS") || val.includes("KOORD");
+          return true;
+        });
+        // Hanya terapkan filter peran jika memang ada baris yang cocok; jika tidak, tampilkan semua agar tidak kosong
+        if (filteredByRole.length > 0) rows = filteredByRole;
+      }
+      return rows;
+    }
+
+    function detectStatusColumnIndex(headers, menuKey) {
+      const prefs = menuKey === 'peta'
+        ? ['status peta', 'penerimaan peta', 'terima peta', 'peta', 'status']
+        : (menuKey === 'st-ppl'
+          ? ['status st ppl', 'st ppl', 'surat tugas ppl', 'status st', 'status surat', 'status']
+          : ['status st pml', 'st pml', 'surat tugas pml', 'status st', 'status surat', 'status']);
+
+      for (const p of prefs) {
+        const idx = headers.findIndex(h => h.toLowerCase().includes(p));
+        if (idx !== -1) return idx;
+      }
+      return -1;
+    }
+
+    function isPositiveStatus(val) {
+      const v = String(val || "").toLowerCase().trim();
+      if (!v || v === "-" || v === "0") return false;
+      if (v.includes("belum") || v.includes("pending") || v.includes("tidak") || v.includes("open") || v.includes("batal")) return false;
+      return v.includes("sudah") || v.includes("terima") || v.includes("diterima") || v.includes("selesai") || v.includes("ada") || v.includes("terbit") || v.includes("ok") || v.includes("ya") || v.includes("clear") || v.startsWith("http");
+    }
+
+    function formatSheetCellHtml(val, headerName) {
+      const s = String(val || "").trim();
+      if (!s) return '<span class="text-slate-300">-</span>';
+
+      // Link URL (misal Google Drive PDF Surat Tugas / Peta)
+      if (/^https?:\/\//i.test(s)) {
+        const label = headerName.toLowerCase().includes("peta") ? "Buka Peta" : "Buka Dokumen";
+        return `<a href="${escapeHtml(s)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 text-xs font-semibold transition">
+          <i class="ph-bold ph-arrow-square-out text-sm"></i>
+          <span>${label}</span>
+        </a>`;
+      }
+
+      const lower = s.toLowerCase();
+      if (lower.includes("sudah") || lower.includes("diterima") || lower.includes("selesai") || lower.includes("terbit") || lower === "ya" || lower === "ada" || lower === "ok") {
+        return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+          <span class="w-1.5 h-1.5 mr-1.5 rounded-full bg-emerald-500"></span>${escapeHtml(s)}
+        </span>`;
+      }
+      if (lower.includes("belum") || lower.includes("pending") || lower === "tidak") {
+        return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+          <span class="w-1.5 h-1.5 mr-1.5 rounded-full bg-amber-500"></span>${escapeHtml(s)}
+        </span>`;
+      }
+
+      return `<span class="text-slate-700">${escapeHtml(s)}</span>`;
+    }
+
+    function setAdminMenuFilter(menuKey, field, value) {
+      adminSheetState.filters[menuKey][field] = value;
+      renderAdminSheetPanel(menuKey);
+    }
+
+    function exportAdminMenuCsv(menuKey) {
+      const headers = adminSheetState.headers;
+      const colIndices = detectRelevantColumns(headers, menuKey);
+      const rows = getFilteredMenuRows(menuKey);
+      if (!rows.length) {
+        alert("Tidak ada data untuk diunduh.");
+        return;
+      }
+      const csvEscape = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      let csv = colIndices.map(i => csvEscape(headers[i])).join(",") + "\n";
+      rows.forEach(r => {
+        csv += colIndices.map(i => csvEscape(r.raw[i])).join(",") + "\n";
+      });
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `PES_SE2026_${menuKey}_${new Date().toISOString().slice(0,10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    function getFilteredMenuRows(menuKey) {
+      const baseRows = getMenuRows(menuKey);
+      const state = adminSheetState.filters[menuKey];
+      const q = (state.q || "").toLowerCase().trim();
+      const statusIdx = detectStatusColumnIndex(adminSheetState.headers, menuKey);
+
+      return baseRows.filter(r => {
+        if (q) {
+          const matchQ = r.raw.some(cell => String(cell).toLowerCase().includes(q));
+          if (!matchQ) return false;
+        }
+        if (state.filterVal !== "ALL" && statusIdx !== -1) {
+          const val = String(r.raw[statusIdx] || "").trim();
+          if (state.filterVal === "__DONE__") return isPositiveStatus(val);
+          if (state.filterVal === "__PENDING__") return !isPositiveStatus(val);
+          return val === state.filterVal;
+        }
+        return true;
+      });
+    }
+
+    function renderAllAdminSheetPanels() {
+      renderAdminSheetPanel('peta');
+      renderAdminSheetPanel('st-ppl');
+      renderAdminSheetPanel('st-pml');
+    }
+
+    function renderAdminSheetPanel(menuKey) {
+      const cfg = ADMIN_MENU_CONFIG[menuKey];
+      const container = document.getElementById(cfg.containerId);
+      if (!container) return;
+
+      const state = adminSheetState.filters[menuKey];
+      const syncLabel = adminSheetState.lastSyncedAt
+        ? `Sinkron: ${adminSheetState.lastSyncedAt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
+        : "Belum disinkronkan";
+
+      const headerCard = `
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded text-xs font-bold ${cfg.badgeClass}">${cfg.badge}</span>
+              <span class="inline-flex items-center space-x-1 text-xs font-medium ${adminSheetState.error ? 'text-rose-600' : 'text-emerald-700'} bg-slate-50 px-2.5 py-0.5 rounded-full border border-slate-200">
+                <span class="w-1.5 h-1.5 rounded-full ${adminSheetState.loading ? 'bg-amber-500 animate-ping' : (adminSheetState.error ? 'bg-rose-500' : 'bg-emerald-500')}"></span>
+                <span>${adminSheetState.loading ? 'Menyinkronkan...' : syncLabel}</span>
+              </span>
+            </div>
+            <h2 class="text-lg font-bold text-slate-800 mt-1.5">${cfg.title}</h2>
+            <p class="text-xs sm:text-sm text-slate-500">${cfg.subtitle}</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="syncAdministrativeSheet(true)" ${adminSheetState.loading ? 'disabled' : ''} class="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold px-3 py-2 rounded-lg flex items-center space-x-1.5 shadow transition">
+              <i class="ph-bold ph-arrows-clockwise ${adminSheetState.loading ? 'animate-spin' : ''}"></i>
+              <span>Sinkronkan Sekarang</span>
+            </button>
+            <a href="${ADMIN_SHEET_EDIT_URL}" target="_blank" rel="noopener noreferrer" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold px-3 py-2 rounded-lg flex items-center space-x-1.5 transition">
+              <i class="ph-bold ph-google-drive-logo"></i>
+              <span>Buka Google Sheet</span>
+            </a>
+            <button onclick="exportAdminMenuCsv('${menuKey}')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3 py-2 rounded-lg flex items-center space-x-1.5 transition">
+              <i class="ph-bold ph-download-simple"></i>
+              <span>CSV</span>
+            </button>
+          </div>
+        </div>
+      `;
+
+      if (adminSheetState.loading && adminSheetState.rows.length === 0) {
+        container.innerHTML = headerCard + `
+          <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3 shadow-sm mt-6">
+            <i class="ph-bold ph-spinner animate-spin text-3xl text-indigo-600"></i>
+            <p class="text-sm font-semibold text-slate-700">Mengambil data langsung dari Google Sheet...</p>
+            <p class="text-xs text-slate-400">Spreadsheet ID: ${ADMIN_SHEET_ID} (gid=${ADMIN_SHEET_GID})</p>
+          </div>
+        `;
+        return;
+      }
+
+      if (adminSheetState.error) {
+        container.innerHTML = headerCard + `
+          <div class="bg-rose-50 border border-rose-200 rounded-2xl p-6 space-y-3 shadow-sm mt-6">
+            <div class="flex items-start space-x-3">
+              <i class="ph-bold ph-warning-circle text-2xl text-rose-600 flex-shrink-0"></i>
+              <div class="space-y-1.5">
+                <h3 class="font-bold text-rose-900 text-sm">Gagal Mengambil Data dari Google Sheet</h3>
+                <p class="text-xs text-rose-800">${escapeHtml(adminSheetState.error)}</p>
+                <div class="text-xs text-rose-700 bg-white/70 p-3 rounded-xl border border-rose-200 space-y-1">
+                  <p class="font-semibold">Pastikan pengaturan berbagi Google Sheet:</p>
+                  <p>1. Klik tombol <strong>Share / Bagikan</strong> di Google Sheet Anda.</p>
+                  <p>2. Pada bagian <em>General access</em>, ubah menjadi <strong>Anyone with the link (Siapa saja yang memiliki link) &rarr; Viewer</strong>.</p>
+                  <p>3. Setelah itu klik tombol <strong>Sinkronkan Sekarang</strong> di atas.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      const headers = adminSheetState.headers;
+      const baseRows = getMenuRows(menuKey);
+      const filteredRows = getFilteredMenuRows(menuKey);
+      const colIndices = detectRelevantColumns(headers, menuKey);
+      const statusIdx = detectStatusColumnIndex(headers, menuKey);
+
+      let doneCount = 0;
+      let pendingCount = 0;
+      if (statusIdx !== -1) {
+        baseRows.forEach(r => {
+          if (isPositiveStatus(r.raw[statusIdx])) doneCount++;
+          else pendingCount++;
+        });
+      }
+      const pct = baseRows.length > 0 && statusIdx !== -1 ? Math.round((doneCount / baseRows.length) * 100) : null;
+
+      // Opsi status unik untuk dropdown filter
+      const uniqueStatuses = statusIdx !== -1
+        ? Array.from(new Set(baseRows.map(r => String(r.raw[statusIdx] || "").trim()).filter(Boolean)))
+        : [];
+
+      const summaryCards = `
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-6">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+            <div>
+              <p class="text-xs text-slate-500 font-medium">Total Baris Data</p>
+              <p class="text-2xl font-extrabold text-slate-800 mt-1">${baseRows.length.toLocaleString("id-ID")}</p>
+            </div>
+            <div class="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center text-xl">
+              <i class="ph-duotone ph-list-numbers"></i>
+            </div>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+            <div>
+              <p class="text-xs text-slate-500 font-medium">${statusIdx !== -1 ? 'Sudah / Selesai / Terbit' : 'Kolom Ditampilkan'}</p>
+              <p class="text-2xl font-extrabold text-emerald-600 mt-1">${statusIdx !== -1 ? doneCount.toLocaleString("id-ID") : colIndices.length}</p>
+            </div>
+            <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl">
+              <i class="ph-duotone ph-check-circle"></i>
+            </div>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+            <div>
+              <p class="text-xs text-slate-500 font-medium">${statusIdx !== -1 ? 'Belum / Pending' : 'Hasil Pencarian'}</p>
+              <p class="text-2xl font-extrabold text-amber-600 mt-1">${statusIdx !== -1 ? `${pendingCount.toLocaleString("id-ID")} <span class="text-xs font-semibold text-slate-400">(${pct}%)</span>` : filteredRows.length}</p>
+            </div>
+            <div class="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-xl">
+              <i class="ph-duotone ph-hourglass-medium"></i>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const toolbar = `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden mt-6">
+          <div class="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <input type="text" value="${escapeHtml(state.q)}" oninput="setAdminMenuFilter('${menuKey}', 'q', this.value)" placeholder="Cari nama, wilayah, nomor ST, atau catatan..." class="text-xs border border-slate-300 rounded-lg px-3 py-2 w-full sm:w-64 focus:ring-2 focus:ring-indigo-500">
+              ${statusIdx !== -1 ? `
+                <select onchange="setAdminMenuFilter('${menuKey}', 'filterVal', this.value)" class="text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white focus:ring-2 focus:ring-indigo-500">
+                  <option value="ALL" ${state.filterVal === 'ALL' ? 'selected' : ''}>Semua Status</option>
+                  <option value="__DONE__" ${state.filterVal === '__DONE__' ? 'selected' : ''}>Sudah / Selesai</option>
+                  <option value="__PENDING__" ${state.filterVal === '__PENDING__' ? 'selected' : ''}>Belum / Pending</option>
+                  ${uniqueStatuses.map(st => `<option value="${escapeHtml(st)}" ${state.filterVal === st ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('')}
+                </select>
+              ` : ''}
+            </div>
+            <div class="flex items-center justify-between sm:justify-end gap-3 text-xs text-slate-500">
+              <span>Menampilkan <strong>${filteredRows.length}</strong> dari ${baseRows.length} baris</span>
+              <button onclick="setAdminMenuFilter('${menuKey}', 'showAllCols', ${!state.showAllCols})" class="px-2.5 py-1.5 rounded-lg border ${state.showAllCols ? 'bg-indigo-50 border-indigo-200 text-indigo-700 font-semibold' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'} transition">
+                ${state.showAllCols ? 'Ringkas Kolom' : 'Tampilkan Semua Kolom (' + headers.length + ')'}
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs sm:text-sm">
+              <thead class="bg-slate-50 text-slate-600 font-semibold uppercase text-[11px] tracking-wider border-b border-slate-200">
+                <tr>
+                  <th class="py-3 px-4 w-12">#</th>
+                  ${colIndices.map(i => `<th class="py-3 px-4 whitespace-nowrap">${escapeHtml(headers[i])}</th>`).join('')}
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${filteredRows.length === 0 ? `
+                  <tr>
+                    <td colspan="${colIndices.length + 1}" class="py-8 text-center text-slate-400 text-xs">
+                      Tidak ada data yang cocok dengan filter pencarian.
+                    </td>
+                  </tr>
+                ` : filteredRows.map((row, idx) => `
+                  <tr class="hover:bg-slate-50 transition">
+                    <td class="py-3 px-4 text-slate-400 font-medium">${idx + 1}</td>
+                    ${colIndices.map(i => `<td class="py-3 px-4">${formatSheetCellHtml(row.raw[i], headers[i])}</td>`).join('')}
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      container.innerHTML = headerCard + summaryCards + toolbar;
+    }
 
     console.log("[Cloud] URL aktif:", cloudGasUrl);
     function updateCloudStatusBadge(isOnline, textDesc) {
@@ -619,7 +1164,6 @@
     }
 
     function recalcUbStats() {
-      // Jika ada sampel yang secara manual ditandai selesai di web
       const manualDones = ubSampelData.filter(s => s.status === "Sudah Berhasil Didata").length;
       if (manualDones > 0) {
         ubPetugasData.forEach(u => {
@@ -646,12 +1190,9 @@
           if (data && data.status === "success") {
             let updatedCount = 0;
 
-            // Tanggal update terakhir = waktu terbaru di kolom "Terakhir Diupdate" Google Sheets
-            // (sama di semua perangkat karena diambil dari server)
             const cloudLatest = getLatestCloudUpdate(data);
             if (cloudLatest) setLastUpdate(cloudLatest.toISOString());
 
-            // 1. Update status 38 Sampel UB dari Google Sheets
             if (data.ub_data && Array.isArray(data.ub_data) && data.ub_data.length > 0) {
               data.ub_data.forEach(cloudUb => {
                 const found = ubSampelData.find(u => String(u.idsbr) === String(cloudUb.idsbr));
@@ -665,11 +1206,9 @@
               initializeCloudWithCurrentUbSilently();
             }
 
-            // 2. Update data SLS (22 PPL & FASIH) dari Google Sheets jika ada
             if (data.sls_data && Array.isArray(data.sls_data) && data.sls_data.length > 0) {
               data.sls_data.forEach(cloudSls => {
                 const foundSls = slsData.find(s => s.kodePpl === cloudSls.kodePpl || (s.nama && s.nama.toLowerCase() === (cloudSls.nama || "").toLowerCase()));
-                // Hanya terima baris cloud berformat baru (punya kolom Dicacah/Approve); baris lama dilewati
                 const isNewFmt = cloudSls.dicacah !== undefined || cloudSls.approve !== undefined;
                 if (foundSls && isNewFmt) {
                   if (cloudSls.target) foundSls.target = Number(cloudSls.target);
@@ -681,7 +1220,6 @@
               });
             }
 
-            // 2b. Baris "belum ada petugas" (format baru saja)
             if (data.sls_unassigned && (data.sls_unassigned.dicacah !== undefined || data.sls_unassigned.approve !== undefined)) {
               const cu = data.sls_unassigned;
               const du = {};
@@ -689,7 +1227,6 @@
               slsUnassigned = { target: Number(cu.target) || 0, realisasi: Number(cu.realisasi) || 0, detail: du };
             }
 
-            // 3. Update data Petugas UB (5 PPL) dari Google Sheets jika ada
             if (data.ub_petugas_data && Array.isArray(data.ub_petugas_data) && data.ub_petugas_data.length > 0) {
               data.ub_petugas_data.forEach(cloudUbP => {
                 const foundP = ubPetugasData.find(u => u.nama.toLowerCase().includes(cloudUbP.nama.toLowerCase().split(' ')[0]));
@@ -722,11 +1259,10 @@
       }
     }
 
-    // KIRIM DATA KE GOOGLE APPS SCRIPT DAN VERIFIKASI BALASANNYA
     async function postToCloud(payload) {
       const opts = {
         method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" }, // simple request, tanpa preflight
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify(payload)
       };
       let res;
@@ -744,7 +1280,6 @@
       return json;
     }
 
-    // KIRIM UPDATE STATUS SATUAN KE GOOGLE SPREADSHEET
     async function sendUbUpdateToCloud(item, newStatus) {
       if (!cloudGasUrl) return;
       try {
@@ -774,7 +1309,6 @@
       }
     }
 
-    // UPLOAD SEMUA DATA AWAL (SLS, UB, PETUGAS) KE GOOGLE SPREADSHEET
     async function syncAllToCloud() {
       if (!cloudGasUrl) {
         alert("Masukkan URL Google Apps Script terlebih dahulu!");
@@ -843,7 +1377,7 @@
         sessionStorage.setItem("PES_ADMIN_SESSION", "true");
         updateAdminUI();
         renderQuickTable();
-      syncFromCloudDatabase();
+        syncFromCloudDatabase();
         renderSlsList();
         renderUbList();
         closeModalAdminLogin();
@@ -859,7 +1393,7 @@
         sessionStorage.removeItem("PES_ADMIN_SESSION");
         updateAdminUI();
         renderQuickTable();
-      syncFromCloudDatabase();
+        syncFromCloudDatabase();
         renderSlsList();
         renderUbList();
       }
@@ -1910,9 +2444,8 @@
                   }
             ]
       }
-];
+    ];
 
-    // 38 SAMPEL USAHA BESAR (UB)
     const DEFAULT_SLS_UNASSIGNED = {"target": 81, "realisasi": 46, "detail": {"open": 0, "draft": 33, "dicacah": 48, "submit": 33, "approve": 13, "complete": 0, "edit": 0, "revoke": 0, "reject": 2}};
 
     const DEFAULT_UB_PETUGAS = [
@@ -1986,7 +2519,7 @@
             "diolah": 0,
             "catatan": "1 perusahaan Draft, 6 perusahaan Open."
       }
-];
+    ];
 
     const DEFAULT_UB_SAMPEL = [
       { no: 3, idsbr: "95748651", kec: "RANGKUI", desa: "KERAMAT", sls: "RT 005 RW 002", usaha: "SPBU 24.331.70", alamat: "JL DEPATI AMIR", ppl: "Adi Dirgantara", pml: "Jawani Eka P.", status: "Belum Berhasil Didata" },
@@ -2038,7 +2571,6 @@
 
     // ==========================================
     // STATUS FASIH PER PETUGAS SLS (dari kolom Excel)
-    // Selesai = DIOLAH, Beban = ASSIGNED, % = DIOLAH / ASSIGNED x 100
     // ==========================================
     const SLS_STATUS_FIELDS = [
       { key: "open",     label: "Open",     box: "bg-slate-50 border-slate-200 text-slate-700",   title: "Open: belum dikerjakan" },
@@ -2084,7 +2616,6 @@
         items.map(f => `<span class="inline-block border ${f.box} px-1 rounded font-semibold">${detail[f.key]} ${f.label}</span>`).join("") + `</div>`;
     }
 
-    // Data cloud: kirim juga kolom status datar agar mudah ditulis ke Google Sheets
     function slsCloudItems() {
       return slsData.map(p => {
         const d = getSlsDetail(p);
@@ -2092,7 +2623,6 @@
       });
     }
 
-    // Petugas yang belum punya nama di FASIH (baris "-" pada Excel)
     let slsUnassigned = null;
 
     function normPersonName(x) {
@@ -2107,7 +2637,6 @@
       }) || null;
     }
 
-    // Baca Excel format: PROVINSI | KABUPATEN | PENGAWAS | NAMA PENGAWAS | PENCACAH | NAMA PENCACAH | ASSIGNED | Open | Draft | DICACAH | Submit | Approve | Complete | Edit | Revoke | Reject | DIOLAH
     function parseSlsPetugasRows(rows) {
       const toNum = v => parseInt(v) || 0;
       const blank = () => ({ target: 0, realisasi: 0, detail: Object.fromEntries(SLS_STATUS_FIELDS.map(f => [f.key, 0])) });
@@ -2152,6 +2681,7 @@
       renderUbList();
       renderQuickTable();
       syncFromCloudDatabase();
+      syncAdministrativeSheet(false);
     }
 
     function saveAllData() {
@@ -2165,7 +2695,6 @@
     // TANGGAL "UPDATE TERAKHIR" (OTOMATIS)
     // ==========================================
     const LAST_UPDATE_KEY = "PES_LAST_UPDATE_V8";
-    // Nilai awal (tadinya statis) yang dipakai sampai ada pembaruan data pertama
     const DEFAULT_LAST_UPDATE = "2026-11-26T11:47:14+07:00";
     let lastUpdateISO = (function(){ try { return localStorage.getItem(LAST_UPDATE_KEY) || DEFAULT_LAST_UPDATE; } catch(e) { return DEFAULT_LAST_UPDATE; } })();
 
@@ -2187,12 +2716,10 @@
       renderLastUpdate();
     }
 
-    // Panggil setiap kali data benar-benar berubah (import Excel, ubah status UB, edit target)
     function touchLastUpdate() {
       setLastUpdate(new Date().toISOString());
     }
 
-    // Ubah teks "yyyy-MM-dd HH:mm:ss WIB" (format Apps Script) menjadi objek Date
     function parseSheetTimestamp(v) {
       if (!v) return null;
       const str = String(v).trim();
@@ -2201,7 +2728,6 @@
       return isNaN(d.getTime()) ? null : d;
     }
 
-    // Ambil waktu "Terakhir Diupdate" paling baru dari seluruh sheet (SLS, UB, Petugas UB)
     function getLatestCloudUpdate(data) {
       let latest = null;
       [data.sls_data, data.ub_data, data.ub_petugas_data].forEach(list => {
@@ -2232,6 +2758,11 @@
 
       if (tabId === 'dashboard') {
         setTimeout(renderChart, 50);
+      } else if (tabId === 'peta' || tabId === 'st-ppl' || tabId === 'st-pml') {
+        renderAdminSheetPanel(tabId);
+        if (adminSheetState.rows.length === 0 && !adminSheetState.loading) {
+          syncAdministrativeSheet(false);
+        }
       }
     }
 
@@ -2243,10 +2774,10 @@
         slsTarget += parseInt(p.target) || 0;
         slsRealisasi += parseInt(p.realisasi) || 0;
       });
-      const slsPct = slsTarget > 0 ? (slsRealisasi / slsTarget * 100).toFixed(1) : 0;
+      const slsPctVal = slsTarget > 0 ? (slsRealisasi / slsTarget * 100).toFixed(1) : 0;
       document.getElementById("dash-sls-target").textContent = slsTarget.toLocaleString("id-ID");
       document.getElementById("dash-sls-realisasi").textContent = slsRealisasi.toLocaleString("id-ID");
-      document.getElementById("dash-sls-persen").textContent = slsPct + "%";
+      document.getElementById("dash-sls-persen").textContent = slsPctVal + "%";
       const tabBeban = document.getElementById("sls-tab-beban");
       if (tabBeban) tabBeban.textContent = slsTarget.toLocaleString("id-ID");
       const sumEl = document.getElementById("fasih-summary-text");
@@ -2327,7 +2858,6 @@
       let dataRealisasi = [];
 
       if (currentChartMode === 'SLS') {
-        // Tampilkan SELURUH 22 PPL SLS
         labels = slsData.map(d => `${d.kodePpl} ${d.nama.split(' ')[0]}`);
         dataTarget = slsData.map(d => d.target);
         dataRealisasi = slsData.map(d => d.realisasi);
@@ -2514,19 +3044,16 @@
               </div>
             </div>
 
-            <!-- Progres: Selesai (DIOLAH) / Beban (ASSIGNED) -->
             <div class="mt-3">
               <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                 <div class="h-full bg-indigo-500 rounded-full" style="width:${Math.min(100, Number(pct))}%"></div>
               </div>
             </div>
 
-            <!-- Rincian Status FASIH -->
             <div class="mt-3">
               ${slsStatusGridHtml(detail)}
             </div>
 
-            <!-- Alokasi SLS -->
             <div class="mt-4 space-y-2 text-xs">
               <p class="font-semibold text-slate-700 text-[11px] uppercase tracking-wide">Wilayah SLS Alokasi:</p>
               ${p.alokasi.map(a => `
@@ -2627,7 +3154,6 @@
         renderDashboard();
         renderUbList();
         renderQuickTable();
-        // Kirim perubahan langsung ke Google Spreadsheet Cloud Database
         sendUbUpdateToCloud(ubSampelData[idx], newStatus);
       }
     }
@@ -2676,7 +3202,6 @@
         return;
       }
 
-      // Format SLS per petugas: ASSIGNED, Open..Reject, DIOLAH, NAMA PENCACAH
       const normRows = rows.map(r => { const o = {}; Object.keys(r).forEach(k => { o[String(k).trim().toUpperCase()] = r[k]; }); return o; });
       const looksSlsPetugas = normRows.some(r => r["NAMA PENCACAH"] !== undefined && r["ASSIGNED"] !== undefined && r["DIOLAH"] !== undefined);
       if (looksSlsPetugas) {
@@ -2699,7 +3224,6 @@
         }
       }
 
-      // Cek apakah berkas adalah Rekap UB (punya kolom PENCACAH atau Assigned)
       const isUbFile = rows.some(r => r["PENCACAH"] || r["Assigned"] || r["pencacah"]);
       if (isUbFile) {
         let totalAssigned = 0;
@@ -2716,7 +3240,6 @@
           const submit = parseInt(r["Submit"] || r["submit"] || 0) || 0;
           const diolah = parseInt(r["DIOLAH"] || r["diolah"] || 0) || 0;
 
-          // Cari di ubPetugasData
           const found = ubPetugasData.find(u => (u.email && u.email.toLowerCase().includes(email.split('@')[0])) || (email.includes('dirgantara') && u.nama.includes('Dirgantara')) || (email.includes('farel') && u.nama.includes('Farel')) || (email.includes('shafira') && u.nama.includes('Shafira')) || (email.includes('soraya') && u.nama.includes('Soraya')) || (email.includes('marian') && u.nama.includes('Maryani')));
           if (found) {
             found.target = assigned;
@@ -2745,7 +3268,6 @@
         return;
       }
 
-      // Structure parsing SLS
       const slsMapParsed = {};
       let totalAssignments = 0;
       let totalCompleted = 0;
@@ -2755,7 +3277,6 @@
       let totalOpen = 0;
 
       rows.forEach(r => {
-        // Cari kolom yang memuat status dan SSLS
         let status = (r["Status Assignment"] || r["Status"] || r["status"] || "").toString().trim().toUpperCase();
         let sslsRaw = (r["SSLS"] || r["ID SLS"] || r["id_sls"] || r["ID_SLS"] || "").toString();
         let ssls = sslsRaw.replace(/[^0-9]/g, "");
@@ -2776,7 +3297,6 @@
         }
       });
 
-      // Aggregate by PPL
       const pplSum = {};
       for (let i = 1; i <= 22; i++) {
         const k = `PPL-${String(i).padStart(2, '0')}`;
@@ -2838,7 +3358,6 @@
         renderUbList();
         renderQuickTable();
 
-        // SIMPAN KE GOOGLE SHEETS
         if (cloudGasUrl) {
           try {
             const payload = {
@@ -2938,7 +3457,6 @@
       renderSlsList();
       renderQuickTable();
 
-      // SIMPAN KE GOOGLE SHEETS
       if (cloudGasUrl) {
         try {
           const payload = {
