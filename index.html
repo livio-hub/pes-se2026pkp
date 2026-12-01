@@ -706,12 +706,15 @@
       let dataRows = rawRows.map(r => (r.c || []).map(formatCell));
 
       // Batasi hanya sampai baris ke-39 Google Sheet (tidak mengambil baris 40..1000)
-      if (headers.every(h => !h) && dataRows.length > 0) {
+      const nonEmptyColLabels = headers.filter(Boolean).length;
+      if (nonEmptyColLabels <= 1 && dataRows.length > 0) {
         dataRows = dataRows.slice(0, ADMIN_SHEET_MAX_ROW);
-        const firstNonEmptyIdx = dataRows.findIndex(row => row.some(cell => cell !== ""));
-        if (firstNonEmptyIdx !== -1) {
-          headers = dataRows[firstNonEmptyIdx].map((h, i) => h || `Kolom ${i + 1}`);
-          dataRows = dataRows.slice(firstNonEmptyIdx + 1);
+        // Cari baris header asli (baris pertama dengan >= 3 sel terisi, atau baris pertama non-kosong)
+        let headerRowIdx = dataRows.findIndex(row => row.filter(cell => cell !== "").length >= 3);
+        if (headerRowIdx === -1) headerRowIdx = dataRows.findIndex(row => row.some(cell => cell !== ""));
+        if (headerRowIdx !== -1) {
+          headers = dataRows[headerRowIdx].map((h, i) => h || `Kolom ${i + 1}`);
+          dataRows = dataRows.slice(headerRowIdx + 1);
         }
       } else {
         // Baris 1 sudah menjadi header (cols), maka data dimulai dari baris 2 s.d. 39 (maks 38 baris)
@@ -864,7 +867,8 @@
 
     function isPositiveStatus(val) {
       const v = String(val || "").toLowerCase().trim();
-      if (!v || v === "-" || v === "0") return false;
+      if (!v || v === "-" || v === "0" || v === "false") return false;
+      if (v === "true") return true;
       if (v.includes("belum") || v.includes("pending") || v.includes("tidak") || v.includes("open") || v.includes("batal")) return false;
       return v.includes("sudah") || v.includes("terima") || v.includes("diterima") || v.includes("selesai") || v.includes("ada") || v.includes("terbit") || v.includes("ok") || v.includes("ya") || v.includes("clear") || v.startsWith("http");
     }
@@ -883,6 +887,16 @@
       }
 
       const lower = s.toLowerCase();
+      if (lower === "true") {
+        return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+          <span class="w-1.5 h-1.5 mr-1.5 rounded-full bg-emerald-500"></span>Sudah Kumpul
+        </span>`;
+      }
+      if (lower === "false") {
+        return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+          <span class="w-1.5 h-1.5 mr-1.5 rounded-full bg-amber-500"></span>Belum
+        </span>`;
+      }
       if (lower.includes("sudah") || lower.includes("diterima") || lower.includes("selesai") || lower.includes("terbit") || lower === "ya" || lower === "ada" || lower === "ok") {
         return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
           <span class="w-1.5 h-1.5 mr-1.5 rounded-full bg-emerald-500"></span>${escapeHtml(s)}
@@ -897,22 +911,26 @@
       return `<span class="text-slate-700">${escapeHtml(s)}</span>`;
     }
 
+    function isDocOrStatusHeader(l) {
+      return /\b(st|no|tgl)\b/.test(l) || l.includes("surat") || l.includes("status") || l.includes("nomor") || l.includes("tanggal") || l.includes("link") || l.includes("url") || l.includes("file") || l.includes("peta") || l.includes("terima");
+    }
+
     function detectPplColumnIndex(headers) {
       let idx = headers.findIndex(h => {
-        const l = h.toLowerCase();
-        return l.includes("ppl") || l.includes("pcl") || l.includes("pencacah");
+        const l = h.toLowerCase().trim();
+        return !isDocOrStatusHeader(l) && (l.includes("ppl") || l.includes("pcl") || l.includes("pencacah"));
       });
       if (idx !== -1) return idx;
       return headers.findIndex(h => {
-        const l = h.toLowerCase();
-        return (l.includes("petugas") || l.includes("nama")) && !l.includes("pml") && !l.includes("pengawas");
+        const l = h.toLowerCase().trim();
+        return !isDocOrStatusHeader(l) && (l.includes("petugas") || l.includes("nama")) && !l.includes("pml") && !l.includes("pengawas");
       });
     }
 
     function detectPmlColumnIndex(headers) {
       return headers.findIndex(h => {
-        const l = h.toLowerCase();
-        return l.includes("pml") || l.includes("pengawas") || l.includes("koord");
+        const l = h.toLowerCase().trim();
+        return !isDocOrStatusHeader(l) && (l.includes("pml") || l.includes("pengawas") || l.includes("koord"));
       });
     }
 
