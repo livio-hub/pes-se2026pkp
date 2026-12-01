@@ -617,6 +617,7 @@
     // ==========================================
     const ADMIN_SHEET_ID = "1wEPUbv_Pe64Tp4cHrIHxh-blEIw_gU73";
     const ADMIN_SHEET_GID = "1050728358";
+    const ADMIN_SHEET_MAX_ROW = 39; // Batas maksimal baris sheet yang diambil (baris 1-39)
     const ADMIN_SHEET_EDIT_URL = `https://docs.google.com/spreadsheets/d/${ADMIN_SHEET_ID}/edit?gid=${ADMIN_SHEET_GID}#gid=${ADMIN_SHEET_GID}`;
 
     const adminSheetState = {
@@ -626,9 +627,9 @@
       error: null,
       lastSyncedAt: null,
       filters: {
-        'peta':    { q: '', filterVal: 'ALL', showAllCols: false },
-        'st-ppl':  { q: '', filterVal: 'ALL', showAllCols: false },
-        'st-pml':  { q: '', filterVal: 'ALL', showAllCols: false }
+        'peta':    { q: '', filterVal: 'ALL', showAllCols: false, viewMode: 'detail', groupFilter: '' },
+        'st-ppl':  { q: '', filterVal: 'ALL', showAllCols: false, viewMode: 'detail', groupFilter: '' },
+        'st-pml':  { q: '', filterVal: 'ALL', showAllCols: false, viewMode: 'detail', groupFilter: '' }
       }
     };
 
@@ -704,14 +705,17 @@
       let headers = cols.map((c, i) => (c.label || "").trim());
       let dataRows = rawRows.map(r => (r.c || []).map(formatCell));
 
-      // Jika Google Sheet belum mendeteksi baris header (label kosong semua), gunakan baris pertama non-kosong
+      // Batasi hanya sampai baris ke-39 Google Sheet (tidak mengambil baris 40..1000)
       if (headers.every(h => !h) && dataRows.length > 0) {
+        dataRows = dataRows.slice(0, ADMIN_SHEET_MAX_ROW);
         const firstNonEmptyIdx = dataRows.findIndex(row => row.some(cell => cell !== ""));
         if (firstNonEmptyIdx !== -1) {
           headers = dataRows[firstNonEmptyIdx].map((h, i) => h || `Kolom ${i + 1}`);
           dataRows = dataRows.slice(firstNonEmptyIdx + 1);
         }
       } else {
+        // Baris 1 sudah menjadi header (cols), maka data dimulai dari baris 2 s.d. 39 (maks 38 baris)
+        dataRows = dataRows.slice(0, ADMIN_SHEET_MAX_ROW - 1);
         headers = headers.map((h, i) => h || (cols[i] && cols[i].id) || `Kolom ${i + 1}`);
       }
 
@@ -760,7 +764,7 @@
           reject(new Error("Gagal memuat Google Sheet (akses ditolak atau offline). Pastikan sheet dibagikan publik ('Anyone with the link can view')."));
         };
 
-        script.src = `https://docs.google.com/spreadsheets/d/${ADMIN_SHEET_ID}/gviz/tq?gid=${ADMIN_SHEET_GID}&tqx=responseHandler:${cbName}&_=${Date.now()}`;
+        script.src = `https://docs.google.com/spreadsheets/d/${ADMIN_SHEET_ID}/gviz/tq?gid=${ADMIN_SHEET_GID}&tq=limit%20${ADMIN_SHEET_MAX_ROW}&tqx=responseHandler:${cbName}&_=${Date.now()}`;
         document.head.appendChild(script);
       });
     }
@@ -773,7 +777,7 @@
       adminSheetState.error = null;
       renderAllAdminSheetPanels();
 
-      const gvizUrl = `https://docs.google.com/spreadsheets/d/${ADMIN_SHEET_ID}/gviz/tq?tqx=out:json&gid=${ADMIN_SHEET_GID}&_=${Date.now()}`;
+      const gvizUrl = `https://docs.google.com/spreadsheets/d/${ADMIN_SHEET_ID}/gviz/tq?tqx=out:json&gid=${ADMIN_SHEET_GID}&tq=limit%20${ADMIN_SHEET_MAX_ROW}&_=${Date.now()}`;
       try {
         let parsed;
         try {
@@ -893,6 +897,72 @@
       return `<span class="text-slate-700">${escapeHtml(s)}</span>`;
     }
 
+    function detectPplColumnIndex(headers) {
+      let idx = headers.findIndex(h => {
+        const l = h.toLowerCase();
+        return l.includes("ppl") || l.includes("pcl") || l.includes("pencacah");
+      });
+      if (idx !== -1) return idx;
+      return headers.findIndex(h => {
+        const l = h.toLowerCase();
+        return (l.includes("petugas") || l.includes("nama")) && !l.includes("pml") && !l.includes("pengawas");
+      });
+    }
+
+    function detectPmlColumnIndex(headers) {
+      return headers.findIndex(h => {
+        const l = h.toLowerCase();
+        return l.includes("pml") || l.includes("pengawas") || l.includes("koord");
+      });
+    }
+
+    function buildRekapByGroup(rows, groupIdx, secondaryIdx, statusIdx) {
+      if (groupIdx === -1) return [];
+      const map = new Map();
+      rows.forEach(r => {
+        const rawName = String(r.raw[groupIdx] || "").trim();
+        const key = rawName || "(Belum Diisi)";
+        if (!map.has(key)) {
+          map.set(key, { name: key, total: 0, done: 0, pending: 0, secondaries: new Set() });
+        }
+        const item = map.get(key);
+        item.total++;
+        if (statusIdx !== -1 && isPositiveStatus(r.raw[statusIdx])) {
+          item.done++;
+        } else if (statusIdx !== -1) {
+          item.pending++;
+        }
+        if (secondaryIdx !== -1) {
+          const sec = String(r.raw[secondaryIdx] || "").trim();
+          if (sec) item.secondaries.add(sec);
+        }
+      });
+
+      return Array.from(map.values())
+        .map(item => ({
+          ...item,
+          secondaryList: Array.from(item.secondaries),
+          pct: item.total > 0 && statusIdx !== -1 ? Math.round((item.done / item.total) * 100) : null
+        }))
+        .sort((a, b) => {
+          if (a.name === "(Belum Diisi)") return 1;
+          if (b.name === "(Belum Diisi)") return -1;
+          return a.name.localeCompare(b.name, "id");
+        });
+    }
+
+    function filterDetailByGroup(menuKey, groupType, groupName) {
+      const state = adminSheetState.filters[menuKey];
+      state.viewMode = 'detail';
+      state.groupFilter = `${groupType}:${groupName}`;
+      renderAdminSheetPanel(menuKey);
+    }
+
+    function clearGroupFilter(menuKey) {
+      adminSheetState.filters[menuKey].groupFilter = '';
+      renderAdminSheetPanel(menuKey);
+    }
+
     function setAdminMenuFilter(menuKey, field, value) {
       adminSheetState.filters[menuKey][field] = value;
       renderAdminSheetPanel(menuKey);
@@ -900,22 +970,47 @@
 
     function exportAdminMenuCsv(menuKey) {
       const headers = adminSheetState.headers;
-      const colIndices = detectRelevantColumns(headers, menuKey);
-      const rows = getFilteredMenuRows(menuKey);
-      if (!rows.length) {
-        alert("Tidak ada data untuk diunduh.");
-        return;
-      }
+      const state = adminSheetState.filters[menuKey];
+      const baseRows = getMenuRows(menuKey);
+      const statusIdx = detectStatusColumnIndex(headers, menuKey);
+      const pplIdx = detectPplColumnIndex(headers);
+      const pmlIdx = detectPmlColumnIndex(headers);
       const csvEscape = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-      let csv = colIndices.map(i => csvEscape(headers[i])).join(",") + "\n";
-      rows.forEach(r => {
-        csv += colIndices.map(i => csvEscape(r.raw[i])).join(",") + "\n";
-      });
+
+      let csv = "";
+      let suffix = menuKey;
+
+      if (state.viewMode === 'rekap-ppl') {
+        const rekap = buildRekapByGroup(baseRows, pplIdx, pmlIdx, statusIdx);
+        if (!rekap.length) { alert("Data rekap PPL tidak tersedia."); return; }
+        csv = ["No", "Nama PPL", "PML / Pengawas", "Jumlah Data", "Sudah / Selesai", "Belum / Pending", "Progres (%)"].map(csvEscape).join(",") + "\n";
+        rekap.forEach((r, idx) => {
+          csv += [idx + 1, r.name, r.secondaryList.join("; ") || "-", r.total, statusIdx !== -1 ? r.done : "-", statusIdx !== -1 ? r.pending : "-", r.pct !== null ? r.pct + "%" : "-"].map(csvEscape).join(",") + "\n";
+        });
+        suffix += "_rekap_ppl";
+      } else if (state.viewMode === 'rekap-pml') {
+        const rekap = buildRekapByGroup(baseRows, pmlIdx, pplIdx, statusIdx);
+        if (!rekap.length) { alert("Data rekap PML tidak tersedia."); return; }
+        csv = ["No", "Nama PML", "Daftar PPL", "Jumlah PPL", "Jumlah Data", "Sudah / Selesai", "Belum / Pending", "Progres (%)"].map(csvEscape).join(",") + "\n";
+        rekap.forEach((r, idx) => {
+          csv += [idx + 1, r.name, r.secondaryList.join("; ") || "-", r.secondaryList.length, r.total, statusIdx !== -1 ? r.done : "-", statusIdx !== -1 ? r.pending : "-", r.pct !== null ? r.pct + "%" : "-"].map(csvEscape).join(",") + "\n";
+        });
+        suffix += "_rekap_pml";
+      } else {
+        const colIndices = detectRelevantColumns(headers, menuKey);
+        const rows = getFilteredMenuRows(menuKey);
+        if (!rows.length) { alert("Tidak ada data untuk diunduh."); return; }
+        csv = colIndices.map(i => csvEscape(headers[i])).join(",") + "\n";
+        rows.forEach(r => {
+          csv += colIndices.map(i => csvEscape(r.raw[i])).join(",") + "\n";
+        });
+      }
+
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `PES_SE2026_${menuKey}_${new Date().toISOString().slice(0,10)}.csv`;
+      a.download = `PES_SE2026_${suffix}_${new Date().toISOString().slice(0,10)}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -927,8 +1022,20 @@
       const state = adminSheetState.filters[menuKey];
       const q = (state.q || "").toLowerCase().trim();
       const statusIdx = detectStatusColumnIndex(adminSheetState.headers, menuKey);
+      const pplIdx = detectPplColumnIndex(adminSheetState.headers);
+      const pmlIdx = detectPmlColumnIndex(adminSheetState.headers);
 
       return baseRows.filter(r => {
+        if (state.groupFilter) {
+          const sepIdx = state.groupFilter.indexOf(":");
+          const gType = state.groupFilter.slice(0, sepIdx);
+          const gName = state.groupFilter.slice(sepIdx + 1);
+          const targetIdx = gType === "PPL" ? pplIdx : pmlIdx;
+          if (targetIdx !== -1) {
+            const val = String(r.raw[targetIdx] || "").trim() || "(Belum Diisi)";
+            if (val !== gName) return false;
+          }
+        }
         if (q) {
           const matchQ = r.raw.some(cell => String(cell).toLowerCase().includes(q));
           if (!matchQ) return false;
@@ -1026,6 +1133,11 @@
       const filteredRows = getFilteredMenuRows(menuKey);
       const colIndices = detectRelevantColumns(headers, menuKey);
       const statusIdx = detectStatusColumnIndex(headers, menuKey);
+      const pplIdx = detectPplColumnIndex(headers);
+      const pmlIdx = detectPmlColumnIndex(headers);
+
+      const rekapPpl = buildRekapByGroup(baseRows, pplIdx, pmlIdx, statusIdx);
+      const rekapPml = buildRekapByGroup(baseRows, pmlIdx, pplIdx, statusIdx);
 
       let doneCount = 0;
       let pendingCount = 0;
@@ -1046,7 +1158,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-6">
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
             <div>
-              <p class="text-xs text-slate-500 font-medium">Total Baris Data</p>
+              <p class="text-xs text-slate-500 font-medium">Total Baris Data (Maks. Baris 39)</p>
               <p class="text-2xl font-extrabold text-slate-800 mt-1">${baseRows.length.toLocaleString("id-ID")}</p>
             </div>
             <div class="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center text-xl">
@@ -1055,8 +1167,8 @@
           </div>
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
             <div>
-              <p class="text-xs text-slate-500 font-medium">${statusIdx !== -1 ? 'Sudah / Selesai / Terbit' : 'Kolom Ditampilkan'}</p>
-              <p class="text-2xl font-extrabold text-emerald-600 mt-1">${statusIdx !== -1 ? doneCount.toLocaleString("id-ID") : colIndices.length}</p>
+              <p class="text-xs text-slate-500 font-medium">${statusIdx !== -1 ? 'Sudah / Selesai / Terbit' : 'Jumlah PPL / PML'}</p>
+              <p class="text-2xl font-extrabold text-emerald-600 mt-1">${statusIdx !== -1 ? doneCount.toLocaleString("id-ID") : `${rekapPpl.length} / ${rekapPml.length}`}</p>
             </div>
             <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl">
               <i class="ph-duotone ph-check-circle"></i>
@@ -1074,8 +1186,111 @@
         </div>
       `;
 
-      const toolbar = `
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden mt-6">
+      const viewModeBar = `
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-100/80 p-2 rounded-xl border border-slate-200 mt-6">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button onclick="setAdminMenuFilter('${menuKey}', 'viewMode', 'detail')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center space-x-1.5 ${state.viewMode === 'detail' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-200'}">
+              <i class="ph-bold ph-table"></i>
+              <span>Detail Data (${baseRows.length})</span>
+            </button>
+            <button onclick="setAdminMenuFilter('${menuKey}', 'viewMode', 'rekap-ppl')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center space-x-1.5 ${state.viewMode === 'rekap-ppl' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-200'}">
+              <i class="ph-bold ph-users"></i>
+              <span>Rekap per PPL (${rekapPpl.length})</span>
+            </button>
+            <button onclick="setAdminMenuFilter('${menuKey}', 'viewMode', 'rekap-pml')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center space-x-1.5 ${state.viewMode === 'rekap-pml' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-200'}">
+              <i class="ph-bold ph-user-check"></i>
+              <span>Rekap per PML (${rekapPml.length})</span>
+            </button>
+          </div>
+          ${state.groupFilter ? `
+            <div class="inline-flex items-center space-x-2 bg-indigo-50 text-indigo-700 border border-indigo-200 px-2.5 py-1 rounded-lg text-xs font-semibold">
+              <span>Filter: ${escapeHtml(state.groupFilter.replace(':', ' = '))}</span>
+              <button onclick="clearGroupFilter('${menuKey}')" class="hover:text-rose-600" title="Hapus filter">&times;</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+
+      const renderRekapTable = (rekapList, groupType) => {
+        const isPpl = groupType === 'PPL';
+        const colFound = isPpl ? pplIdx !== -1 : pmlIdx !== -1;
+        if (!colFound) {
+          return `
+            <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500 mt-4 shadow-sm">
+              Kolom <strong>${groupType}</strong> tidak ditemukan pada header Google Sheet. Pastikan ada kolom bernama <em>${groupType}</em> atau <em>Nama ${groupType}</em>.
+            </div>
+          `;
+        }
+        const q = (state.q || "").toLowerCase().trim();
+        const shown = q
+          ? rekapList.filter(item => item.name.toLowerCase().includes(q) || item.secondaryList.some(s => s.toLowerCase().includes(q)))
+          : rekapList;
+
+        return `
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden mt-4">
+            <div class="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <input type="text" value="${escapeHtml(state.q)}" oninput="setAdminMenuFilter('${menuKey}', 'q', this.value)" placeholder="Cari nama ${groupType}..." class="text-xs border border-slate-300 rounded-lg px-3 py-2 w-full sm:w-64 focus:ring-2 focus:ring-indigo-500">
+              <span class="text-xs text-slate-500">Menampilkan <strong>${shown.length}</strong> ${groupType}</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs sm:text-sm">
+                <thead class="bg-slate-50 text-slate-600 font-semibold uppercase text-[11px] tracking-wider border-b border-slate-200">
+                  <tr>
+                    <th class="py-3 px-4 w-12">#</th>
+                    <th class="py-3 px-4">Nama ${groupType}</th>
+                    <th class="py-3 px-4">${isPpl ? 'PML / Pengawas' : 'PPL Binaan'}</th>
+                    <th class="py-3 px-4 text-center">Jumlah Data</th>
+                    ${statusIdx !== -1 ? `
+                      <th class="py-3 px-4 text-center">Sudah / Selesai</th>
+                      <th class="py-3 px-4 text-center">Belum / Pending</th>
+                      <th class="py-3 px-4 text-center">Progres</th>
+                    ` : ''}
+                    <th class="py-3 px-4 text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${shown.length === 0 ? `
+                    <tr><td colspan="${statusIdx !== -1 ? 8 : 5}" class="py-8 text-center text-slate-400 text-xs">Tidak ada data ${groupType} yang cocok.</td></tr>
+                  ` : shown.map((item, idx) => `
+                    <tr class="hover:bg-slate-50 transition">
+                      <td class="py-3 px-4 text-slate-400 font-medium">${idx + 1}</td>
+                      <td class="py-3 px-4 font-bold text-slate-800">${escapeHtml(item.name)}</td>
+                      <td class="py-3 px-4 text-xs text-slate-600 max-w-xs">
+                        ${item.secondaryList.length
+                          ? (isPpl
+                              ? escapeHtml(item.secondaryList.join(", "))
+                              : `<span class="font-semibold text-indigo-700">${item.secondaryList.length} PPL:</span> ${escapeHtml(item.secondaryList.join(", "))}`)
+                          : '<span class="text-slate-300">-</span>'}
+                      </td>
+                      <td class="py-3 px-4 text-center font-semibold text-slate-700">${item.total}</td>
+                      ${statusIdx !== -1 ? `
+                        <td class="py-3 px-4 text-center font-bold text-emerald-600">${item.done}</td>
+                        <td class="py-3 px-4 text-center font-bold text-amber-600">${item.pending}</td>
+                        <td class="py-3 px-4 text-center">
+                          <div class="flex items-center justify-center space-x-2">
+                            <div class="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                              <div class="h-full ${item.pct >= 100 ? 'bg-emerald-500' : 'bg-indigo-500'} rounded-full" style="width:${item.pct ?? 0}%"></div>
+                            </div>
+                            <span class="text-xs font-bold ${item.pct >= 100 ? 'text-emerald-600' : 'text-indigo-600'}">${item.pct ?? 0}%</span>
+                          </div>
+                        </td>
+                      ` : ''}
+                      <td class="py-3 px-4 text-center">
+                        <button onclick="filterDetailByGroup('${menuKey}', '${groupType}', '${escapeHtml(item.name).replace(/'/g, "\\'")}')" class="text-xs font-semibold px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition">
+                          Lihat Detail
+                        </button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      };
+
+      const detailSection = `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden mt-4">
           <div class="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="flex flex-wrap items-center gap-2">
               <input type="text" value="${escapeHtml(state.q)}" oninput="setAdminMenuFilter('${menuKey}', 'q', this.value)" placeholder="Cari nama, wilayah, nomor ST, atau catatan..." class="text-xs border border-slate-300 rounded-lg px-3 py-2 w-full sm:w-64 focus:ring-2 focus:ring-indigo-500">
@@ -1123,7 +1338,11 @@
         </div>
       `;
 
-      container.innerHTML = headerCard + summaryCards + toolbar;
+      let mainContent = detailSection;
+      if (state.viewMode === 'rekap-ppl') mainContent = renderRekapTable(rekapPpl, 'PPL');
+      else if (state.viewMode === 'rekap-pml') mainContent = renderRekapTable(rekapPml, 'PML');
+
+      container.innerHTML = headerCard + summaryCards + viewModeBar + mainContent;
     }
 
     console.log("[Cloud] URL aktif:", cloudGasUrl);
